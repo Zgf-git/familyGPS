@@ -30,6 +30,10 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".GuardianWebActivity"
+            android:exported="false" />
+
         <service
             android:name=".LocationTrackingService"
             android:enabled="true"

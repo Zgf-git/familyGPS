@@ -13,7 +13,7 @@ class BootReceiver : BroadcastReceiver() {
             action == Intent.ACTION_MY_PACKAGE_REPLACED
         ) {
             val prefs = Prefs(context)
-            if (prefs.trackingEnabled && prefs.isConfigured()) {
+            if (prefs.role != "guardian" && prefs.trackingEnabled && prefs.isElderConfigured()) {
                 LocationTrackingService.start(context)
             }
         }

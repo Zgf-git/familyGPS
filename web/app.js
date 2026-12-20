@@ -7,12 +7,104 @@ let satelliteLayer = null;
 let isSatellite = false;
 let fatherMarker = null;
 let accuracyCircle = null;
+let meMarker = null;
+let myWgsPos = null; // { lat, lng }
+let myGcjPos = null; // { lat, lng }
 let safeZoneLayers = [];
 let trackPolyline = null;
 let latestData = null;
 let ws = null;
 let hasCenteredOnce = false;
 let isPickingOnMap = false;
+
+// --- 前端 WGS-84 -> GCJ-02 纠偏（用于把监管者自己的 GPS 坐标准确画在高德底图上） ---
+function _outOfChina(lat, lng) {
+  return lng < 72.004 || lng > 137.8347 || lat < 0.8293 || lat > 55.8271;
+}
+function _tLat(x, y) {
+  let ret = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x));
+  ret += ((20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0) / 3.0;
+  ret += ((20.0 * Math.sin(y * Math.PI) + 40.0 * Math.sin((y / 3.0) * Math.PI)) * 2.0) / 3.0;
+  ret += ((160.0 * Math.sin((y / 12.0) * Math.PI) + 320 * Math.sin((y * Math.PI) / 30.0)) * 2.0) / 3.0;
+  return ret;
+}
+function _tLng(x, y) {
+  let ret = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x));
+  ret += ((20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0) / 3.0;
+  ret += ((20.0 * Math.sin(x * Math.PI) + 40.0 * Math.sin((x / 3.0) * Math.PI)) * 2.0) / 3.0;
+  ret += ((150.0 * Math.sin((x / 12.0) * Math.PI) + 300.0 * Math.sin((x / 30.0) * Math.PI)) * 2.0) / 3.0;
+  return ret;
+}
+function wgs84ToGcj02(lat, lng) {
+  if (_outOfChina(lat, lng)) return { lat, lng };
+  const a = 6378245.0;
+  const ee = 0.00669342162296594323;
+  let dLat = _tLat(lng - 105.0, lat - 35.0);
+  let dLng = _tLng(lng - 105.0, lat - 35.0);
+  const radLat = (lat / 180.0) * Math.PI;
+  let magic = Math.sin(radLat);
+  magic = 1 - ee * magic * magic;
+  const sqrtMagic = Math.sqrt(magic);
+  dLat = (dLat * 180.0) / (((a * (1 - ee)) / (magic * sqrtMagic)) * Math.PI);
+  dLng = (dLng * 180.0) / ((a / sqrtMagic) * Math.cos(radLat) * Math.PI);
+  return { lat: lat + dLat, lng: lng + dLng };
+}
+
+function haversineMeters(lat1, lng1, lat2, lng2) {
+  const R = 6371000;
+  const toRad = (d) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function updateMyDistanceUi() {
+  const el = document.getElementById("myDistanceText");
+  if (!el) return;
+  if (!myWgsPos || !latestData || !latestData.latest) {
+    el.textContent = "距我：--";
+    return;
+  }
+  const d = haversineMeters(
+    myWgsPos.lat,
+    myWgsPos.lng,
+    latestData.latest.wgs_lat,
+    latestData.latest.wgs_lng
+  );
+  el.textContent = `距我：${formatDistance(d)}`;
+}
+
+function startViewerLocationWatch() {
+  if (!navigator.geolocation) return;
+  navigator.geolocation.watchPosition(
+    (pos) => {
+      const lat = pos.coords.latitude;
+      const lng = pos.coords.longitude;
+      myWgsPos = { lat, lng };
+      myGcjPos = wgs84ToGcj02(lat, lng);
+      const latlng = [myGcjPos.lat, myGcjPos.lng];
+      if (!meMarker) {
+        const icon = L.divIcon({
+          className: "",
+          html: `<div class="me-marker">我</div>`,
+          iconSize: [null, 24],
+          iconAnchor: [16, 12],
+        });
+        meMarker = L.marker(latlng, { icon }).addTo(map);
+      } else {
+        meMarker.setLatLng(latlng);
+      }
+      updateMyDistanceUi();
+    },
+    () => {
+      // 未授权或非 HTTPS 时静默跳过
+    },
+    { enableHighAccuracy: true, maximumAge: 15000, timeout: 15000 }
+  );
+}
 
 function initMap() {
   map = L.map("map", {
@@ -209,6 +301,7 @@ function renderLatest(data) {
   batteryBadge.className = loc.battery >= 0 && loc.battery <= 20 && !loc.is_charging ? "pill low-bat" : "pill";
 
   updateTimeText.textContent = `更新：${formatTimeAgo(loc.recorded_at)}`;
+  updateMyDistanceUi();
   const nearestLabel = data.nearest_zone_name ? `距【${data.nearest_zone_name}】` : "距最近安全区";
   distanceText.textContent = `${nearestLabel}：${formatDistance(data.distance_from_home_m)}`;
   accuracyText.textContent = `精度：±${Math.round(loc.accuracy || 0)}米 (${loc.provider})`;
@@ -404,6 +497,23 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
+  document.getElementById("btnCenterBoth").addEventListener("click", () => {
+    if (!myGcjPos) {
+      startViewerLocationWatch();
+      alert("正在获取你（监管者）的手机位置…\n（注：需要通过 https:// 访问并允许浏览器定位权限）");
+      return;
+    }
+    if (latestData && latestData.latest) {
+      const bounds = L.latLngBounds([
+        [myGcjPos.lat, myGcjPos.lng],
+        [latestData.latest.gcj_lat, latestData.latest.gcj_lng],
+      ]);
+      map.fitBounds(bounds, { padding: [70, 120] });
+    } else {
+      map.setView([myGcjPos.lat, myGcjPos.lng], 16);
+    }
+  });
+
   document.getElementById("btnToggleLayer").addEventListener("click", () => {
     isSatellite = !isSatellite;
     if (isSatellite) {
@@ -486,6 +596,17 @@ document.addEventListener("DOMContentLoaded", () => {
       fetchLatest();
     }
   }, 30000);
+
+  // 支持安卓监管者 App 通过 ?token=... 自动登录
+  const urlParams = new URLSearchParams(window.location.search);
+  const urlToken = urlParams.get("token");
+  if (urlToken) {
+    viewerToken = urlToken.trim();
+    localStorage.setItem(TOKEN_KEY, viewerToken);
+    window.history.replaceState({}, document.title, window.location.pathname);
+  }
+
+  startViewerLocationWatch();
 
   if (viewerToken) {
     bootWithToken(viewerToken);

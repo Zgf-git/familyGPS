@@ -38,9 +38,21 @@ class LocationTrackingService : Service(), LocationListener {
     companion object {
         private const val CHANNEL_ID = "family_gps_guard_channel"
         private const val NOTIFICATION_ID = 1001
+        const val ACTION_REPORT_NOW = "com.family.gpstracker.ACTION_REPORT_NOW"
 
         fun start(context: Context) {
             val intent = Intent(context, LocationTrackingService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+
+        fun reportNow(context: Context) {
+            val intent = Intent(context, LocationTrackingService::class.java).apply {
+                action = ACTION_REPORT_NOW
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
             } else {
@@ -63,7 +75,10 @@ class LocationTrackingService : Service(), LocationListener {
         .build()
 
     private val worker: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
+    @Volatile
     private var lastSavedAtMs: Long = 0L
+    @Volatile
+    private var lastKnownLocation: Location? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -85,16 +100,30 @@ class LocationTrackingService : Service(), LocationListener {
 
         startLocationListeners()
 
-        // 每 30 秒检查一次离线队列补传
+        // 每 30 秒检查一次：1) 补传离线队列；2) 若静止超过心跳周期，主动上报一次心跳+电量防误报失联
         worker.scheduleWithFixedDelay(
-            { flushQueue() },
-            5,
+            {
+                maybeSendStationaryHeartbeat()
+                flushQueue()
+            },
+            10,
             30,
             TimeUnit.SECONDS
         )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_REPORT_NOW) {
+            worker.execute {
+                val loc = fetchBestLastKnownLocation() ?: lastKnownLocation
+                if (loc != null) {
+                    enqueueLocation(loc, useNowTimestamp = true)
+                    flushQueue()
+                } else {
+                    prefs.lastReportStatus = "正在搜星定位，请稍候或移至窗边"
+                }
+            }
+        }
         return START_STICKY
     }
 
@@ -153,15 +182,30 @@ class LocationTrackingService : Service(), LocationListener {
         } catch (_: Exception) {
         }
 
-        // 启动时先尝试拿一次最近已知位置，尽快让家属看到
-        try {
+        val best = fetchBestLastKnownLocation()
+        if (best != null) {
+            lastKnownLocation = best
+            handleLocation(best, force = true)
+        }
+    }
+
+    private fun fetchBestLastKnownLocation(): Location? {
+        val hasFine = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasFine && !hasCoarse) return null
+
+        return try {
             val lastGps = if (hasFine) locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER) else null
             val lastNet = locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-            val best = chooseBetterLocation(lastGps, lastNet)
-            if (best != null) {
-                handleLocation(best, force = true)
-            }
+            chooseBetterLocation(lastGps, lastNet)
         } catch (_: Exception) {
+            null
         }
     }
 
@@ -172,7 +216,19 @@ class LocationTrackingService : Service(), LocationListener {
     }
 
     override fun onLocationChanged(location: Location) {
+        lastKnownLocation = location
         handleLocation(location, force = false)
+    }
+
+    private fun maybeSendStationaryHeartbeat() {
+        val nowMs = System.currentTimeMillis()
+        // 静止心跳周期：至少 120 秒，或上报间隔的 2 倍
+        val heartbeatMs = maxOf(prefs.intervalSeconds * 2, 120) * 1000L
+        if (nowMs - lastSavedAtMs < heartbeatMs) return
+
+        val loc = fetchBestLastKnownLocation() ?: lastKnownLocation ?: return
+        lastKnownLocation = loc
+        enqueueLocation(loc, useNowTimestamp = true)
     }
 
     private fun handleLocation(location: Location, force: Boolean) {
@@ -181,29 +237,37 @@ class LocationTrackingService : Service(), LocationListener {
         if (!force && nowMs - lastSavedAtMs < (minIntervalMs * 0.7).toLong()) {
             return
         }
-        lastSavedAtMs = nowMs
-
-        val (battery, charging) = readBatteryInfo()
-        val recordedAtSec = if (location.time > 0) location.time / 1000L else nowMs / 1000L
-
         worker.execute {
-            queueDb.enqueue(
-                lat = location.latitude,
-                lng = location.longitude,
-                accuracy = location.accuracy,
-                speed = location.speed,
-                battery = battery,
-                isCharging = charging,
-                provider = location.provider ?: "unknown",
-                recordedAt = recordedAtSec
-            )
+            enqueueLocation(location, useNowTimestamp = false)
             flushQueue()
         }
     }
 
+    private fun enqueueLocation(location: Location, useNowTimestamp: Boolean) {
+        val nowMs = System.currentTimeMillis()
+        lastSavedAtMs = nowMs
+        val (battery, charging) = readBatteryInfo()
+        val recordedAtSec = if (useNowTimestamp || location.time <= 0L) {
+            nowMs / 1000L
+        } else {
+            location.time / 1000L
+        }
+
+        queueDb.enqueue(
+            lat = location.latitude,
+            lng = location.longitude,
+            accuracy = location.accuracy,
+            speed = location.speed,
+            battery = battery,
+            isCharging = charging,
+            provider = if (useNowTimestamp) "heartbeat" else (location.provider ?: "unknown"),
+            recordedAt = recordedAtSec
+        )
+    }
+
     private fun flushQueue() {
-        if (!prefs.isConfigured()) {
-            prefs.lastReportStatus = "未配置服务器地址或密钥"
+        if (!prefs.isElderConfigured()) {
+            prefs.lastReportStatus = "未配置服务器地址或设备密钥"
             return
         }
 
@@ -227,7 +291,9 @@ class LocationTrackingService : Service(), LocationListener {
                     if (resp.isSuccessful) {
                         queueDb.deleteUpTo(batch.last().id)
                         val timeStr = SimpleDateFormat("HH:mm:ss", Locale.CHINA).format(Date())
-                        prefs.lastReportStatus = "上次上报成功：$timeStr"
+                        val (bat, _) = readBatteryInfo()
+                        val batStr = if (bat >= 0) " · 电量 ${bat}%" else ""
+                        prefs.lastReportStatus = "上次上报成功：$timeStr$batStr"
                         true
                     } else {
                         prefs.lastReportStatus = "上报失败 (HTTP ${resp.code})"
@@ -235,7 +301,7 @@ class LocationTrackingService : Service(), LocationListener {
                     }
                 }
                 if (!ok) break
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 prefs.lastReportStatus = "网络异常，已本地缓存 (${batch.size}条)"
                 break
             }

@@ -5,13 +5,32 @@ import android.content.Context
 class Prefs(context: Context) {
     private val sp = context.getSharedPreferences("family_gps_prefs", Context.MODE_PRIVATE)
 
+    /** "elder" = 被监管者（父亲端）, "guardian" = 监管者（家属端） */
+    var role: String
+        get() = sp.getString("role", "") ?: ""
+        set(value) = sp.edit().putString("role", value.trim()).apply()
+
     var serverUrl: String
         get() = sp.getString("server_url", "") ?: ""
-        set(value) = sp.edit().putString("server_url", value.trim().trimEnd('/')).apply()
+        set(value) {
+            var cleaned = value.trim().trimEnd('/')
+            if (cleaned.isNotEmpty() && !cleaned.startsWith("http://") && !cleaned.startsWith("https://")) {
+                cleaned = if (cleaned.contains(":") || cleaned.first().isDigit()) {
+                    "http://$cleaned"
+                } else {
+                    "https://$cleaned"
+                }
+            }
+            sp.edit().putString("server_url", cleaned).apply()
+        }
 
     var deviceToken: String
         get() = sp.getString("device_token", "") ?: ""
         set(value) = sp.edit().putString("device_token", value.trim()).apply()
+
+    var viewerToken: String
+        get() = sp.getString("viewer_token", "") ?: ""
+        set(value) = sp.edit().putString("viewer_token", value.trim()).apply()
 
     var familyPhone: String
         get() = sp.getString("family_phone", "") ?: ""
@@ -29,5 +48,9 @@ class Prefs(context: Context) {
         get() = sp.getString("last_report_status", "尚未上报") ?: "尚未上报"
         set(value) = sp.edit().putString("last_report_status", value).apply()
 
-    fun isConfigured(): Boolean = serverUrl.isNotBlank() && deviceToken.isNotBlank()
+    fun isElderConfigured(): Boolean = serverUrl.isNotBlank() && deviceToken.isNotBlank()
+
+    fun isGuardianConfigured(): Boolean = serverUrl.isNotBlank() && viewerToken.isNotBlank()
+
+    fun isConfigured(): Boolean = isElderConfigured() || isGuardianConfigured()
 }

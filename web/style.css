@@ -299,6 +299,18 @@ html, body {
   box-shadow: 0 0 0 6px rgba(10, 132, 255, 0.28), 0 3px 10px rgba(0, 0, 0, 0.35);
 }
 
+.me-marker {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #af52de;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 5px rgba(175, 82, 222, 0.24), 0 2px 8px rgba(0, 0, 0, 0.28);
+}
+
 .home-marker {
   padding: 2px 8px;
   border-radius: 999px;
