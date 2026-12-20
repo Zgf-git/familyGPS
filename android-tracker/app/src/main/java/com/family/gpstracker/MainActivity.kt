@@ -57,6 +57,8 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
 
+        val autoConfigured = prefs.applyPreconfiguredDefaultsIfNeeded()
+
         val forceSetup = intent.getBooleanExtra("force_setup", false)
         // 如果已配置为监管者（家属端），打开 App 直接进入地图查看页
         if (!forceSetup && prefs.role == "guardian" && prefs.isGuardianConfigured()) {
@@ -72,7 +74,54 @@ class MainActivity : AppCompatActivity() {
         refreshUi()
 
         if (prefs.role != "guardian" && prefs.trackingEnabled && prefs.isElderConfigured()) {
+            if (autoConfigured || !hasLocationPermission()) {
+                requestAllPermissions()
+            }
             LocationTrackingService.start(this)
+            LocationTrackingService.reportNow(this)
+        }
+    }
+
+    private fun hasLocationPermission(): Boolean {
+        val fine = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        return fine || coarse
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 101 && hasLocationPermission()) {
+            // 拿到前台定位权限后，自动续请后台“始终允许”权限并立刻启动上报
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.ACCESS_BACKGROUND_LOCATION
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                Toast.makeText(this, "请在接下来的弹窗中选择“始终允许”定位", Toast.LENGTH_LONG).show()
+                ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION),
+                    102
+                )
+            }
+            if (prefs.role != "guardian" && prefs.trackingEnabled && prefs.isElderConfigured()) {
+                LocationTrackingService.start(this)
+                LocationTrackingService.reportNow(this)
+            }
+        } else if (requestCode == 102 && prefs.role != "guardian" && prefs.trackingEnabled && prefs.isElderConfigured()) {
+            LocationTrackingService.start(this)
+            LocationTrackingService.reportNow(this)
         }
     }
 

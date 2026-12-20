@@ -53,4 +53,21 @@ class Prefs(context: Context) {
     fun isGuardianConfigured(): Boolean = serverUrl.isNotBlank() && viewerToken.isNotBlank()
 
     fun isConfigured(): Boolean = isElderConfigured() || isGuardianConfigured()
+
+    /**
+     * 如果该 APK 在打包时已内置父亲端服务器与密钥（通过 GitHub Secrets 注入），
+     * 首次安装打开时自动完成零配置初始化，无需手动填任何网址或 Token。
+     */
+    fun applyPreconfiguredDefaultsIfNeeded(): Boolean {
+        if (isConfigured()) return false
+        if (BuildConfig.DEFAULT_DEVICE_TOKEN.isBlank()) return false
+        role = "elder"
+        serverUrl = BuildConfig.DEFAULT_SERVER_URL
+        deviceToken = BuildConfig.DEFAULT_DEVICE_TOKEN
+        if (BuildConfig.DEFAULT_FAMILY_PHONE.isNotBlank()) {
+            familyPhone = BuildConfig.DEFAULT_FAMILY_PHONE
+        }
+        trackingEnabled = true
+        return true
+    }
 }

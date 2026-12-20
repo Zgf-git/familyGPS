@@ -7,12 +7,31 @@ android {
     namespace = "com.family.gpstracker"
     compileSdk = 34
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     defaultConfig {
         applicationId = "com.family.gpstracker"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
+
+        val defaultServerUrl = (System.getenv("FATHER_SERVER_URL") ?: "https://resetcodex.xyz")
+            .trim()
+            .ifEmpty { "https://resetcodex.xyz" }
+            .replace("\"", "\\\"")
+        val defaultDeviceToken = (System.getenv("FATHER_DEVICE_TOKEN") ?: "")
+            .trim()
+            .replace("\"", "\\\"")
+        val defaultFamilyPhone = (System.getenv("FATHER_FAMILY_PHONE") ?: "")
+            .trim()
+            .replace("\"", "\\\"")
+
+        buildConfigField("String", "DEFAULT_SERVER_URL", "\"$defaultServerUrl\"")
+        buildConfigField("String", "DEFAULT_DEVICE_TOKEN", "\"$defaultDeviceToken\"")
+        buildConfigField("String", "DEFAULT_FAMILY_PHONE", "\"$defaultFamilyPhone\"")
     }
 
     buildTypes {

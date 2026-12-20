@@ -29,6 +29,10 @@ jobs:
 
       - name: Build Debug APK
         working-directory: android-tracker
+        env:
+          FATHER_SERVER_URL: ${{ secrets.FATHER_SERVER_URL }}
+          FATHER_DEVICE_TOKEN: ${{ secrets.FATHER_DEVICE_TOKEN }}
+          FATHER_FAMILY_PHONE: ${{ secrets.FATHER_FAMILY_PHONE }}
         run: gradle assembleDebug --no-daemon
 
       - name: Upload APK Artifact
