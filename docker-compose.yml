@@ -1,0 +1,33 @@
+services:
+  gps-server:
+    build: .
+    container_name: family-gps-server
+    restart: unless-stopped
+    env_file:
+      - ./server/.env
+    environment:
+      - BIND_ADDR=0.0.0.0:8080
+      - DB_PATH=/app/data/gps.db
+      - WEB_DIR=/app/web
+    volumes:
+      - ./server/data:/app/data
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: family-gps-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - gps-server
+
+volumes:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,9 @@
+{
+  "name": "父亲安全守护",
+  "short_name": "父亲定位",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f2f2f7",
+  "theme_color": "#0a84ff",
+  "lang": "zh-CN"
+}

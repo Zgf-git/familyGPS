@@ -1,0 +1,13 @@
+# Rust
+server/target/
+server/.env
+server/data/
+
+# Android
+android-tracker/.gradle/
+android-tracker/build/
+android-tracker/app/build/
+android-tracker/local.properties
+*.iml
+.idea/
+.DS_Store
