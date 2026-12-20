@@ -263,7 +263,7 @@ class LocationTrackingService : Service(), LocationListener {
                 setShowBadge(false)
             }
             val nm = getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(channel)
+            nm?.createNotificationChannel(channel)
         }
     }
 

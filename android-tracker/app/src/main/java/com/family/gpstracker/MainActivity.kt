@@ -280,7 +280,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun requestIgnoreBatteryOptimizations() {
         val pm = getSystemService(PowerManager::class.java)
-        if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+        if (pm != null && !pm.isIgnoringBatteryOptimizations(packageName)) {
             try {
                 val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
                     data = Uri.parse("package:$packageName")
