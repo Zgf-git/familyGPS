@@ -50,13 +50,16 @@ impl AlertManager {
     ) -> Vec<AlertRecord> {
         let mut triggered = Vec::new();
 
-        // 1. 电子围栏检查
-        if let Ok((dist, in_safe)) = db.distance_from_home(loc) {
-            if !in_safe {
+        // 1. 多安全区电子围栏检查（只要在任意一个安全区内即安全）
+        if let Ok(eval) = db.evaluate_safe_zones(loc) {
+            if !eval.in_safe_zone {
                 if self.should_trigger("geofence_exit") {
-                    let title = "⚠️ 父亲已离开安全区域";
+                    let title = "⚠️ 父亲已离开所有安全区域";
+                    let nearest_name = eval.nearest_zone_name.as_deref().unwrap_or("安全区");
+                    let dist = eval.nearest_distance_m.unwrap_or(0.0);
                     let msg = format!(
-                        "当前距离家约 {:.0} 米，剩余电量 {}%，请打开定位页面查看。",
+                        "当前距离最近的【{}】约 {:.0} 米，剩余电量 {}%，请打开定位页面查看。",
+                        nearest_name,
                         dist,
                         if loc.battery >= 0 {
                             loc.battery.to_string()
@@ -70,7 +73,7 @@ impl AlertManager {
                     }
                 }
             } else {
-                // 回到安全区后重置冷却
+                // 回到任意安全区后重置冷却
                 self.clear_cooldown("geofence_exit");
             }
         }

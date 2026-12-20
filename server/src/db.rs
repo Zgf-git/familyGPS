@@ -62,6 +62,26 @@ pub struct GeofenceConfig {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SafeZone {
+    pub id: i64,
+    pub name: String,
+    pub wgs_lat: f64,
+    pub wgs_lng: f64,
+    pub gcj_lat: f64,
+    pub gcj_lng: f64,
+    pub radius_m: f64,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct SafeZoneEval {
+    pub in_safe_zone: bool,
+    pub matched_zone_name: Option<String>,
+    pub nearest_zone_name: Option<String>,
+    pub nearest_distance_m: Option<f64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AlertRecord {
     pub id: i64,
     pub alert_type: String,
@@ -124,6 +144,15 @@ impl Database {
                 safe_radius_m REAL NOT NULL,
                 enabled INTEGER NOT NULL DEFAULT 1
             );
+
+            CREATE TABLE IF NOT EXISTS safe_zones (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                wgs_lat REAL NOT NULL,
+                wgs_lng REAL NOT NULL,
+                radius_m REAL NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1
+            );
             ",
         )?;
 
@@ -131,6 +160,21 @@ impl Database {
             "INSERT OR IGNORE INTO geofence (id, home_lat, home_lng, safe_radius_m, enabled) VALUES (1, ?1, ?2, ?3, 1)",
             params![default_home_lat, default_home_lng, default_safe_radius_m],
         )?;
+
+        // 首次升级迁移：如果 safe_zones 为空，将旧 geofence 迁移为第一个“家”安全区
+        let zone_count: i64 =
+            conn.query_row("SELECT COUNT(*) FROM safe_zones", [], |r| r.get(0))?;
+        if zone_count == 0 {
+            let (lat, lng, radius, enabled): (f64, f64, f64, i32) = conn.query_row(
+                "SELECT home_lat, home_lng, safe_radius_m, enabled FROM geofence WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )?;
+            conn.execute(
+                "INSERT INTO safe_zones (name, wgs_lat, wgs_lng, radius_m, enabled) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params!["家", lat, lng, radius, enabled],
+            )?;
+        }
 
         Ok(Self {
             conn: Mutex::new(conn),
@@ -281,6 +325,106 @@ impl Database {
         })
     }
 
+    pub fn list_safe_zones(&self) -> rusqlite::Result<Vec<SafeZone>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, name, wgs_lat, wgs_lng, radius_m, enabled FROM safe_zones ORDER BY id ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let wgs_lat: f64 = row.get(2)?;
+            let wgs_lng: f64 = row.get(3)?;
+            let gcj = wgs84_to_gcj02(wgs_lat, wgs_lng);
+            Ok(SafeZone {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                wgs_lat,
+                wgs_lng,
+                gcj_lat: gcj.lat,
+                gcj_lng: gcj.lng,
+                radius_m: row.get(4)?,
+                enabled: row.get::<_, i32>(5)? != 0,
+            })
+        })?;
+        let mut list = Vec::new();
+        for item in rows {
+            list.push(item?);
+        }
+        Ok(list)
+    }
+
+    pub fn add_safe_zone(
+        &self,
+        name: &str,
+        wgs_lat: f64,
+        wgs_lng: f64,
+        radius_m: f64,
+    ) -> rusqlite::Result<SafeZone> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO safe_zones (name, wgs_lat, wgs_lng, radius_m, enabled) VALUES (?1, ?2, ?3, ?4, 1)",
+            params![name, wgs_lat, wgs_lng, radius_m],
+        )?;
+        let id = conn.last_insert_rowid();
+        let gcj = wgs84_to_gcj02(wgs_lat, wgs_lng);
+        Ok(SafeZone {
+            id,
+            name: name.to_string(),
+            wgs_lat,
+            wgs_lng,
+            gcj_lat: gcj.lat,
+            gcj_lng: gcj.lng,
+            radius_m,
+            enabled: true,
+        })
+    }
+
+    pub fn delete_safe_zone(&self, id: i64) -> rusqlite::Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let affected = conn.execute("DELETE FROM safe_zones WHERE id = ?1", params![id])?;
+        Ok(affected > 0)
+    }
+
+    pub fn evaluate_safe_zones(&self, loc: &LocationRecord) -> rusqlite::Result<SafeZoneEval> {
+        let zones = self.list_safe_zones()?;
+        let enabled_zones: Vec<&SafeZone> = zones.iter().filter(|z| z.enabled).collect();
+        if enabled_zones.is_empty() {
+            return Ok(SafeZoneEval {
+                in_safe_zone: true,
+                matched_zone_name: None,
+                nearest_zone_name: None,
+                nearest_distance_m: None,
+            });
+        }
+
+        let mut nearest_dist = f64::MAX;
+        let mut nearest_name: Option<String> = None;
+        let mut matched_name: Option<String> = None;
+        let mut matched_dist = f64::MAX;
+
+        for z in enabled_zones {
+            let d = haversine_distance_m(loc.wgs_lat, loc.wgs_lng, z.wgs_lat, z.wgs_lng);
+            if d < nearest_dist {
+                nearest_dist = d;
+                nearest_name = Some(z.name.clone());
+            }
+            if d <= z.radius_m && d < matched_dist {
+                matched_dist = d;
+                matched_name = Some(z.name.clone());
+            }
+        }
+
+        Ok(SafeZoneEval {
+            in_safe_zone: matched_name.is_some(),
+            matched_zone_name: matched_name,
+            nearest_zone_name: nearest_name,
+            nearest_distance_m: if nearest_dist < f64::MAX {
+                Some(nearest_dist)
+            } else {
+                None
+            },
+        })
+    }
+
     pub fn insert_alert(
         &self,
         alert_type: &str,
@@ -322,13 +466,6 @@ impl Database {
             list.push(item?);
         }
         Ok(list)
-    }
-
-    pub fn distance_from_home(&self, loc: &LocationRecord) -> rusqlite::Result<(f64, bool)> {
-        let gf = self.get_geofence()?;
-        let dist = haversine_distance_m(loc.wgs_lat, loc.wgs_lng, gf.home_lat, gf.home_lng);
-        let in_safe = !gf.enabled || dist <= gf.safe_radius_m;
-        Ok((dist, in_safe))
     }
 
     #[allow(clippy::too_many_arguments)]

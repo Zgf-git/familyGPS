@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::{
-    routing::{get, post},
+    routing::{delete, get, post},
     Router,
 };
 use tokio::sync::broadcast;
@@ -46,6 +46,7 @@ async fn main() {
         db,
         alerts,
         tx,
+        http: reqwest::Client::new(),
     });
 
     // 后台失联检测任务（每 60 秒检查一次）
@@ -77,6 +78,9 @@ async fn main() {
         .route("/api/latest", get(api::get_latest))
         .route("/api/track", get(api::get_track))
         .route("/api/config/geofence", post(api::update_geofence))
+        .route("/api/safe-zones", get(api::list_safe_zones).post(api::add_safe_zone))
+        .route("/api/safe-zones/{id}", delete(api::delete_safe_zone))
+        .route("/api/geocode", get(api::geocode_address))
         .route("/api/ws", get(api::ws_handler))
         .fallback_service(static_service)
         .layer(CorsLayer::permissive())

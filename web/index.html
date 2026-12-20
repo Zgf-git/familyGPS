@@ -32,6 +32,12 @@
     <div id="alertBanner" class="alert-banner"></div>
   </div>
 
+  <!-- 地图点选安全区提示条 -->
+  <div id="pickBanner" class="pick-banner">
+    <span id="pickBannerText">请点击地图上要设为安全区的位置</span>
+    <button class="mini-btn" id="btnCancelPick">取消</button>
+  </div>
+
   <!-- 右侧地图小工具 -->
   <div class="map-tools">
     <button class="icon-btn" id="btnCenterFather" title="定位到父亲">📍</button>
@@ -78,23 +84,45 @@
     </div>
   </div>
 
-  <!-- 安全区设置抽屉 -->
+  <!-- 多安全区管理抽屉 -->
   <div class="modal-backdrop" id="geofenceModal">
-    <div class="sheet">
-      <h3>设置“家”的安全区域</h3>
-      <div class="field">
-        <label for="safeRadiusInput">安全半径（米）</label>
-        <select id="safeRadiusInput">
-          <option value="300">300 米（本小区）</option>
-          <option value="500">500 米（附近街区）</option>
-          <option value="1000" selected>1000 米（1 公里）</option>
-          <option value="2000">2000 米（2 公里）</option>
-          <option value="5000">5000 米（5 公里）</option>
-        </select>
+    <div class="sheet sheet-scroll">
+      <h3>管理安全区域（可设多个）</h3>
+      <div id="zoneList" class="zone-list"></div>
+
+      <div class="divider"></div>
+      <h3 style="margin-bottom:10px;">新增安全区</h3>
+
+      <div class="row-2">
+        <div class="field">
+          <label for="zoneNameInput">安全区名称</label>
+          <input type="text" id="zoneNameInput" placeholder="例如：家、公园、儿子家" />
+        </div>
+        <div class="field">
+          <label for="safeRadiusInput">安全半径</label>
+          <select id="safeRadiusInput">
+            <option value="200">200 米</option>
+            <option value="300">300 米（小区）</option>
+            <option value="500" selected>500 米（街区）</option>
+            <option value="1000">1000 米（1公里）</option>
+            <option value="2000">2000 米（2公里）</option>
+            <option value="5000">5000 米（5公里）</option>
+          </select>
+        </div>
       </div>
+
+      <div class="field">
+        <label for="addressSearchInput">方式 1：输入地址或地名搜索</label>
+        <div class="search-row">
+          <input type="text" id="addressSearchInput" placeholder="输入城市+小区/公园/街道名" />
+          <button class="btn btn-primary" id="btnSearchAddress" style="height:42px;padding:0 14px;flex-shrink:0;">搜索</button>
+        </div>
+        <div id="searchResults" class="search-results"></div>
+      </div>
+
       <div class="sheet-actions">
-        <button class="btn btn-primary" id="btnSetHomeToFather">以父亲当前位置设为“家”</button>
-        <button class="btn btn-secondary" id="btnSetHomeToCenter">以当前地图中心点设为“家”</button>
+        <button class="btn btn-primary" id="btnPickOnMap">🗺️ 方式 2：在地图上点击选位置</button>
+        <button class="btn btn-secondary" id="btnSetHomeToFather">📍 方式 3：以父亲当前位置添加</button>
         <button class="btn btn-secondary" id="btnLogout">退出登录 / 切换密钥</button>
         <button class="btn btn-secondary" onclick="closeModals()">关闭</button>
       </div>

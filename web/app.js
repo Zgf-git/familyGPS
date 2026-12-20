@@ -7,12 +7,12 @@ let satelliteLayer = null;
 let isSatellite = false;
 let fatherMarker = null;
 let accuracyCircle = null;
-let homeMarker = null;
-let geofenceCircle = null;
+let safeZoneLayers = [];
 let trackPolyline = null;
 let latestData = null;
 let ws = null;
 let hasCenteredOnce = false;
+let isPickingOnMap = false;
 
 function initMap() {
   map = L.map("map", {
@@ -40,6 +40,17 @@ function initMap() {
       attribution: "高德卫星",
     }
   );
+
+  // 支持在地图上点击选点添加安全区
+  map.on("click", async (e) => {
+    if (!isPickingOnMap) return;
+    exitPickMode();
+    const nameInput = document.getElementById("zoneNameInput");
+    const defaultName = nameInput.value.trim() || `安全区 ${(latestData?.safe_zones?.length || 0) + 1}`;
+    const name = prompt("给这个安全区起个名字（例如：家、公园、菜市场）：", defaultName);
+    if (name === null) return;
+    await addSafeZone(name.trim() || defaultName, e.latlng.lat, e.latlng.lng);
+  });
 }
 
 function authHeaders() {
@@ -65,42 +76,70 @@ function formatDistance(meters) {
   return `${(meters / 1000).toFixed(2)} 公里`;
 }
 
-function renderGeofence(gf) {
-  if (!gf) return;
-  const pos = [gf.home_gcj_lat, gf.home_gcj_lng];
-  if (!homeMarker) {
-    const icon = L.divIcon({
-      className: "",
-      html: `<div class="home-marker">家</div>`,
-      iconSize: [26, 26],
-      iconAnchor: [13, 13],
-    });
-    homeMarker = L.marker(pos, { icon }).addTo(map);
-  } else {
-    homeMarker.setLatLng(pos);
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function renderSafeZones(zones) {
+  safeZoneLayers.forEach((layer) => map.removeLayer(layer));
+  safeZoneLayers = [];
+
+  const listEl = document.getElementById("zoneList");
+  if (!zones || zones.length === 0) {
+    listEl.innerHTML = `<div style="font-size:13px;color:#636366;">暂未设置安全区，请在下方添加。</div>`;
+    return;
   }
 
-  if (!geofenceCircle) {
-    geofenceCircle = L.circle(pos, {
-      radius: gf.safe_radius_m,
+  listEl.innerHTML = zones
+    .map(
+      (z) => `
+      <div class="zone-item">
+        <div class="zone-item-info">
+          <div class="zone-item-title">🏠 ${escapeHtml(z.name)}</div>
+          <div class="zone-item-sub">半径 ${Math.round(z.radius_m)} 米</div>
+        </div>
+        <div class="zone-item-btns">
+          <button class="mini-btn" onclick="focusZone(${z.gcj_lat}, ${z.gcj_lng})">查看</button>
+          <button class="mini-btn danger" onclick="deleteSafeZone(${z.id}, '${escapeHtml(z.name)}')">删除</button>
+        </div>
+      </div>
+    `
+    )
+    .join("");
+
+  zones.forEach((z) => {
+    const pos = [z.gcj_lat, z.gcj_lng];
+    const icon = L.divIcon({
+      className: "",
+      html: `<div class="home-marker">${escapeHtml(z.name)}</div>`,
+      iconSize: [null, 24],
+      iconAnchor: [24, 12],
+    });
+    const marker = L.marker(pos, { icon }).addTo(map);
+    const circle = L.circle(pos, {
+      radius: z.radius_m,
       color: "#30d158",
       fillColor: "#30d158",
       fillOpacity: 0.08,
       weight: 2,
       dashArray: "6, 6",
     }).addTo(map);
-  } else {
-    geofenceCircle.setLatLng(pos);
-    geofenceCircle.setRadius(gf.safe_radius_m);
-  }
+    safeZoneLayers.push(marker, circle);
+  });
+}
+
+function focusZone(lat, lng) {
+  closeModals();
+  map.setView([lat, lng], 16);
 }
 
 function renderLatest(data) {
   latestData = data;
-  if (data.geofence) {
-    renderGeofence(data.geofence);
-    document.getElementById("safeRadiusInput").value = String(Math.round(data.geofence.safe_radius_m));
-  }
+  renderSafeZones(data.safe_zones || []);
 
   const dot = document.getElementById("statusDot");
   const safeBadge = document.getElementById("safeBadge");
@@ -160,7 +199,9 @@ function renderLatest(data) {
     safeBadge.textContent = "📡 长时间未上报";
   } else {
     safeBadge.className = "pill safe";
-    safeBadge.textContent = "✓ 安全区内";
+    safeBadge.textContent = data.matched_zone_name
+      ? `✓ 在【${data.matched_zone_name}】内`
+      : "✓ 安全区内";
   }
 
   const batText = loc.battery >= 0 ? `${loc.battery}%${loc.is_charging ? " ⚡" : ""}` : "--%";
@@ -168,12 +209,13 @@ function renderLatest(data) {
   batteryBadge.className = loc.battery >= 0 && loc.battery <= 20 && !loc.is_charging ? "pill low-bat" : "pill";
 
   updateTimeText.textContent = `更新：${formatTimeAgo(loc.recorded_at)}`;
-  distanceText.textContent = `距家：${formatDistance(data.distance_from_home_m)}`;
+  const nearestLabel = data.nearest_zone_name ? `距【${data.nearest_zone_name}】` : "距最近安全区";
+  distanceText.textContent = `${nearestLabel}：${formatDistance(data.distance_from_home_m)}`;
   accuracyText.textContent = `精度：±${Math.round(loc.accuracy || 0)}米 (${loc.provider})`;
 
   if (data.in_safe_zone === false) {
     alertBanner.style.display = "block";
-    alertBanner.textContent = `⚠️ 注意：父亲已超出安全区，目前距家 ${formatDistance(data.distance_from_home_m)}！`;
+    alertBanner.textContent = `⚠️ 注意：父亲已离开所有安全区，${nearestLabel} ${formatDistance(data.distance_from_home_m)}！`;
   } else if (!data.online) {
     alertBanner.style.display = "block";
     alertBanner.textContent = `⚠️ 注意：已超过设定时间未收到小米手机上报，最后更新于 ${formatTimeAgo(loc.received_at)}。`;
@@ -227,6 +269,17 @@ function openModal(id) {
   document.getElementById(id).classList.add("open");
 }
 
+function enterPickMode() {
+  isPickingOnMap = true;
+  closeModals();
+  document.getElementById("pickBanner").style.display = "flex";
+}
+
+function exitPickMode() {
+  isPickingOnMap = false;
+  document.getElementById("pickBanner").style.display = "none";
+}
+
 function todayCnString() {
   const now = new Date(Date.now() + 8 * 3600 * 1000);
   return now.toISOString().slice(0, 10);
@@ -257,23 +310,69 @@ async function loadTrack() {
   closeModals();
 }
 
-async function saveGeofence(gcjLat, gcjLng) {
-  const radius = Number(document.getElementById("safeRadiusInput").value) || 1000;
-  const resp = await fetch("/api/config/geofence", {
+async function addSafeZone(name, gcjLat, gcjLng) {
+  const radius = Number(document.getElementById("safeRadiusInput").value) || 500;
+  const resp = await fetch("/api/safe-zones", {
     method: "POST",
     headers: authHeaders(),
     body: JSON.stringify({
-      home_lat: gcjLat,
-      home_lng: gcjLng,
+      name,
+      lat: gcjLat,
+      lng: gcjLng,
       coord_type: "gcj02",
-      safe_radius_m: radius,
-      enabled: true,
+      radius_m: radius,
     }),
   });
   if (resp.ok) {
+    document.getElementById("zoneNameInput").value = "";
+    document.getElementById("addressSearchInput").value = "";
+    document.getElementById("searchResults").innerHTML = "";
     await fetchLatest();
+    map.setView([gcjLat, gcjLng], 16);
     closeModals();
-    alert("安全区已更新");
+    alert(`已添加安全区【${name}】（半径 ${radius} 米）`);
+  }
+}
+
+async function deleteSafeZone(id, name) {
+  if (!confirm(`确定删除安全区【${name}】吗？`)) return;
+  const resp = await fetch(`/api/safe-zones/${id}`, {
+    method: "DELETE",
+    headers: authHeaders(),
+  });
+  if (resp.ok) {
+    await fetchLatest();
+  }
+}
+
+async function searchAddress() {
+  const q = document.getElementById("addressSearchInput").value.trim();
+  const box = document.getElementById("searchResults");
+  if (!q) {
+    box.innerHTML = `<div style="font-size:12px;color:#636366;">请先输入城市+小区或公园名称</div>`;
+    return;
+  }
+  box.innerHTML = `<div style="font-size:12px;color:#636366;">搜索中...</div>`;
+  try {
+    const resp = await fetch(`/api/geocode?q=${encodeURIComponent(q)}`, { headers: authHeaders() });
+    const data = await resp.json();
+    if (!data.results || data.results.length === 0) {
+      box.innerHTML = `<div style="font-size:12px;color:#636366;">未搜到匹配地址，建议直接用下方“在地图上点击选位置”更精准！</div>`;
+      return;
+    }
+    box.innerHTML = "";
+    data.results.forEach((item) => {
+      const btn = document.createElement("button");
+      btn.className = "search-result-item";
+      btn.textContent = `📍 ${item.name}`;
+      btn.addEventListener("click", () => {
+        const customName = document.getElementById("zoneNameInput").value.trim() || q;
+        addSafeZone(customName, item.gcj_lat, item.gcj_lng);
+      });
+      box.appendChild(btn);
+    });
+  } catch {
+    box.innerHTML = `<div style="font-size:12px;color:#ff3b30;">搜索失败，建议直接用“在地图上点击选位置”。</div>`;
   }
 }
 
@@ -330,19 +429,16 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.getElementById("navAmap").addEventListener("click", () => {
     const loc = latestData.latest;
-    // 高德地图 iOS URI (GCJ-02)
     window.location.href = `iosamap://path?sourceApplication=familygps&dlat=${loc.gcj_lat}&dlon=${loc.gcj_lng}&dname=${encodeURIComponent("父亲位置")}&dev=0&t=0`;
   });
 
   document.getElementById("navBaidu").addEventListener("click", () => {
     const loc = latestData.latest;
-    // 百度地图 iOS URI (BD-09)
     window.location.href = `baidumap://map/direction?destination=latlng:${loc.bd_lat},${loc.bd_lng}|name:${encodeURIComponent("父亲位置")}&coord_type=bd09ll&mode=driving&src=ios.familygps`;
   });
 
   document.getElementById("navApple").addEventListener("click", () => {
     const loc = latestData.latest;
-    // Apple 地图 (中国区使用 GCJ-02)
     window.location.href = `https://maps.apple.com/?daddr=${loc.gcj_lat},${loc.gcj_lng}&dirflg=d`;
   });
 
@@ -364,17 +460,17 @@ document.addEventListener("DOMContentLoaded", () => {
     openModal("geofenceModal");
   });
 
+  document.getElementById("btnSearchAddress").addEventListener("click", searchAddress);
+  document.getElementById("btnPickOnMap").addEventListener("click", enterPickMode);
+  document.getElementById("btnCancelPick").addEventListener("click", exitPickMode);
+
   document.getElementById("btnSetHomeToFather").addEventListener("click", () => {
     if (!latestData || !latestData.latest) {
       alert("暂时还没有父亲的定位数据");
       return;
     }
-    saveGeofence(latestData.latest.gcj_lat, latestData.latest.gcj_lng);
-  });
-
-  document.getElementById("btnSetHomeToCenter").addEventListener("click", () => {
-    const c = map.getCenter();
-    saveGeofence(c.lat, c.lng);
+    const name = document.getElementById("zoneNameInput").value.trim() || "家";
+    addSafeZone(name, latestData.latest.gcj_lat, latestData.latest.gcj_lng);
   });
 
   document.getElementById("btnLogout").addEventListener("click", () => {
@@ -385,7 +481,6 @@ document.addEventListener("DOMContentLoaded", () => {
     showLogin();
   });
 
-  // 每 30 秒刷新相对时间显示与兜底拉取
   setInterval(() => {
     if (viewerToken) {
       fetchLatest();
