@@ -13,6 +13,7 @@ pub struct AppConfig {
     pub low_battery_threshold: i32,
     pub offline_alert_minutes: i64,
     pub bark_url: Option<String>,
+    pub amap_web_key: Option<String>,
 }
 
 impl AppConfig {
@@ -22,6 +23,11 @@ impl AppConfig {
         let bark_url = env::var("BARK_URL")
             .ok()
             .map(|s| s.trim().trim_end_matches('/').to_string())
+            .filter(|s| !s.is_empty());
+
+        let amap_web_key = env::var("AMAP_WEB_KEY")
+            .ok()
+            .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
 
         Self {
@@ -53,6 +59,7 @@ impl AppConfig {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(15),
             bark_url,
+            amap_web_key,
         }
     }
 }

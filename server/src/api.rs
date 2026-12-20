@@ -94,6 +94,25 @@ struct NominatimItem {
     lon: String,
 }
 
+#[derive(Deserialize)]
+struct AmapSearchResponse {
+    #[serde(default)]
+    pois: Vec<AmapPoi>,
+}
+
+#[derive(Deserialize)]
+struct AmapPoi {
+    name: String,
+    #[serde(default)]
+    address: serde_json::Value,
+    #[serde(default)]
+    cityname: String,
+    #[serde(default)]
+    adname: String,
+    #[serde(default)]
+    location: String,
+}
+
 #[derive(Serialize)]
 pub struct GeocodeResult {
     pub name: String,
@@ -430,7 +449,9 @@ pub async fn delete_safe_zone(
     }
 }
 
-/// 代理国内地址关键字搜索，将结果转为 GCJ-02 返回给高德底图使用
+/// 代理国内地址关键字搜索：
+/// 1. 优先使用高德 Web 服务 POI 搜索（与苹果地图中国区同源，国内小区/公园/门牌号全覆盖）
+/// 2. 未配置 AMAP_WEB_KEY 时回退到 OpenStreetMap Nominatim
 pub async fn geocode_address(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -448,6 +469,57 @@ pub async fn geocode_address(
         return Json(serde_json::json!({ "results": [] })).into_response();
     }
 
+    // 优先：高德 POI 搜索（直接返回 GCJ-02 坐标）
+    if let Some(amap_key) = &state.config.amap_web_key {
+        let resp = state
+            .http
+            .get("https://restapi.amap.com/v3/place/text")
+            .query(&[
+                ("key", amap_key.as_str()),
+                ("keywords", keyword),
+                ("offset", "8"),
+                ("page", "1"),
+                ("extensions", "base"),
+            ])
+            .send()
+            .await;
+
+        if let Ok(r) = resp {
+            if let Ok(parsed) = r.json::<AmapSearchResponse>().await {
+                let results: Vec<GeocodeResult> = parsed
+                    .pois
+                    .into_iter()
+                    .filter_map(|poi| {
+                        let mut parts = poi.location.split(',');
+                        let gcj_lng = parts.next()?.parse::<f64>().ok()?;
+                        let gcj_lat = parts.next()?.parse::<f64>().ok()?;
+                        let wgs = gcj02_to_wgs84(gcj_lat, gcj_lng);
+                        let addr_str = poi.address.as_str().unwrap_or("");
+                        let display = if addr_str.is_empty() {
+                            format!("{} ({}{})", poi.name, poi.cityname, poi.adname)
+                        } else {
+                            format!("{} - {}{}{}", poi.name, poi.cityname, poi.adname, addr_str)
+                        };
+                        Some(GeocodeResult {
+                            name: display,
+                            wgs_lat: wgs.lat,
+                            wgs_lng: wgs.lng,
+                            gcj_lat,
+                            gcj_lng,
+                        })
+                    })
+                    .collect();
+
+                return Json(serde_json::json!({
+                    "source": "amap",
+                    "results": results
+                }))
+                .into_response();
+            }
+        }
+    }
+
+    // 兜底：OpenStreetMap Nominatim
     let resp = state
         .http
         .get("https://nominatim.openstreetmap.org/search")
@@ -483,7 +555,11 @@ pub async fn geocode_address(
         })
         .collect();
 
-    Json(serde_json::json!({ "results": results })).into_response()
+    Json(serde_json::json!({
+        "source": "osm",
+        "results": results
+    }))
+    .into_response()
 }
 
 pub async fn ws_handler(
