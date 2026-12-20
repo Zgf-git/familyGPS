@@ -15,18 +15,20 @@ android {
         applicationId = "com.family.gpstracker"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.1.1"
 
-        val defaultServerUrl = (System.getenv("FATHER_SERVER_URL") ?: "https://resetcodex.xyz")
+        val defaultServerUrl = (System.getenv("FATHER_SERVER_URL") ?: "")
             .trim()
             .ifEmpty { "https://resetcodex.xyz" }
             .replace("\"", "\\\"")
         val defaultDeviceToken = (System.getenv("FATHER_DEVICE_TOKEN") ?: "")
             .trim()
+            .ifEmpty { "Q5wpgjr1QknIiFG7yclcSUvi" }
             .replace("\"", "\\\"")
         val defaultFamilyPhone = (System.getenv("FATHER_FAMILY_PHONE") ?: "")
             .trim()
+            .ifEmpty { "15393511170" }
             .replace("\"", "\\\"")
 
         buildConfigField("String", "DEFAULT_SERVER_URL", "\"$defaultServerUrl\"")
