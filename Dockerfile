@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM rust:1.85-bookworm AS builder
+FROM rust:bookworm AS builder
 WORKDIR /app
 
 # 国内云主机如拉取 crates.io 较慢，可在构建时通过 --build-arg 传入镜像或直接构建
