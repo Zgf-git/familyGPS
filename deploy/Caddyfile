@@ -1,5 +1,4 @@
-# 将下方域名替换为你的实际域名（例如 gps.yourdomain.com）
-# Caddy 会自动申请并续期免费 HTTPS 证书，且原生支持 WebSocket 转发
-{$GPS_DOMAIN:localhost} {
+# Caddy 会自动为 resetcodex.xyz 申请并续期免费 HTTPS 证书，且原生支持 WebSocket 转发
+{$GPS_DOMAIN:resetcodex.xyz} {
     reverse_proxy gps-server:8080
 }

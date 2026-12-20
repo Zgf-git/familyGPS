@@ -23,6 +23,7 @@ if ! command -v docker >/dev/null 2>&1; then
 fi
 
 if [ -n "${DOMAIN}" ]; then
+  echo "GPS_DOMAIN=${DOMAIN}" > .env
   export GPS_DOMAIN="${DOMAIN}"
   docker compose up -d --build
   echo ""

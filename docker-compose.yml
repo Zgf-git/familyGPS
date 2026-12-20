@@ -18,6 +18,8 @@ services:
     image: caddy:2-alpine
     container_name: family-gps-caddy
     restart: unless-stopped
+    environment:
+      - GPS_DOMAIN=${GPS_DOMAIN:-resetcodex.xyz}
     ports:
       - "80:80"
       - "443:443"

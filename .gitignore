@@ -1,5 +1,6 @@
 # Rust
 server/target/
+.env
 server/.env
 server/data/
 
