@@ -223,16 +223,18 @@ class LocationTrackingService : Service(), LocationListener {
                 .build()
 
             try {
-                httpClient.newCall(req).execute().use { resp ->
+                val ok = httpClient.newCall(req).execute().use { resp ->
                     if (resp.isSuccessful) {
                         queueDb.deleteUpTo(batch.last().id)
                         val timeStr = SimpleDateFormat("HH:mm:ss", Locale.CHINA).format(Date())
                         prefs.lastReportStatus = "上次上报成功：$timeStr"
+                        true
                     } else {
                         prefs.lastReportStatus = "上报失败 (HTTP ${resp.code})"
-                        break
+                        false
                     }
                 }
+                if (!ok) break
             } catch (e: Exception) {
                 prefs.lastReportStatus = "网络异常，已本地缓存 (${batch.size}条)"
                 break
